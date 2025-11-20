@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Procesador de Analíticas (Embebible, Client-side)</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial;margin:0}
+    body{background:#f6f8fa;color:#0b1220;padding:18px}
+    .card{background:white;border-radius:12px;padding:18px;max-width:980px;margin:12px auto;box-shadow:0 6px 20px rgba(14,30,37,.08)}
+    textarea{width:100%;min-height:180px;padding:12px;border:1px solid #e6e9ee;border-radius:8px;font-family:monospace}
+    button{background:#0b74ff;color:white;border:0;padding:10px 14px;border-radius:8px;cursor:pointer}
+    button.ghost{background:#eef3ff;color:#0b74ff}
+    .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    pre{background:#0f1720;color:#ecf0ff;padding:12px;border-radius:8px;white-space:pre-wrap}
+    label{font-size:14px}
+    .small{font-size:13px;color:#5b6574}
+    .group{margin-top:12px}
+    .hint{font-size:13px;color:#667085}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Procesador de Analíticas — (Client-side, seguro)</h2>
+    <p class="small">Pega aquí el bloque copiado desde la web (sin identificadores). La herramienta extrae <strong>solo</strong> los analitos configurados y produce un bloque listo para pegar en el informe. TODO se procesa en el navegador — nada se envía a servidores.</p>
+
+    <div class="group">
+      <label for="input">Texto copiado (p. ej. tabla de laboratorio):</label>
+      <textarea id="input" placeholder="Pega aquí la analítica copiada..."></textarea>
+    </div>
+
+    <div class="group row">
+      <label><input type="checkbox" id="anonymize" checked /> <span class="small">Intentar anonimizar (elimina patrones tipo DNI/NIE/email/teléfono antes del parseo)</span></label>
+      <button id="process">Procesar</button>
+      <button id="clear" class="ghost">Limpiar</button>
+    </div>
+
+    <div class="group">
+      <label>Salida (formato requerido):</label>
+      <pre id="output">Analitica:
+- Bq: 
+- Troponina: 
+- TSH , Hb1Ac: 
+- Lip: 
+- Hierro: 
+- Hemo: 
+- Coag: </pre>
+      <div class="row" style="margin-top:8px">
+        <button id="copy">Copiar al portapapeles</button>
+        <button id="examples" class="ghost">Cargar ejemplos de prueba</button>
+      </div>
+    </div>
+
+    <hr style="margin:14px 0" />
+    <div class="small">
+      <strong>Notas de privacidad y uso</strong>
+      <ul>
+        <li>Procesamiento 100% client-side: ningún dato sale del navegador.</li>
+        <li>Evita pegar nombres, DNI o cualquier identificador. Usa la casilla "Intentar anonimizar" si existe riesgo.</li>
+        <li>La herramienta <em>omitir&aacute;</em> los analitos que no aparecen y <em>ignora</em> cualquier valor no listado en la configuración.</li>
+      </ul>
+    </div>
+
+    <div class="group small hint">
+      <strong>Cómo embeber en Google Sites</strong>
+      <ol>
+        <li>Sube este archivo HTML a un hosting público (GitHub Pages, Netlify, or similar).</li>
+        <li>En Google Sites inserta un <em>iframe</em> con la URL pública donde alojaste el HTML.</li>
+        <li>Asegúrate de que el HTML no haga llamadas a servicios externos y que funcione en modo HTTPS.</li>
+      </ol>
+    </div>
+
+    <div class="group small hint">
+      <strong>Si quieres:</strong> puedo generarte la versión lista para desplegar en GitHub Pages (incluye README e instrucciones paso a paso).
+    </div>
+  </div>
+
+  <script>
+    /* ======= CONFIGURACIÓN DE ANALITOS =======
+       Mapas de nombres (case-insensitive) → etiqueta canonical usada en la salida.
+       Añade sinónimos según lo necesites.
+    */
+    const ANALITO_MAP = {
+      // Bq group
+      'glu': 'Glu', 'glucosa': 'Glu',
+      'cr': 'Cr', 'creatinina': 'Cr',
+      'filtrado': 'Filtrado', 'fge': 'Filtrado', 'egfr': 'Filtrado',
+      'u': 'U', 'urea': 'U',
+      'na': 'Na', 'sodio': 'Na',
+      'k': 'K', 'potasio': 'K',
+      'ca': 'Ca corregido', 'calcio': 'Ca corregido', 'ca corregido': 'Ca corregido',
+      'p': 'P', 'fosforo': 'P',
+      'mg': 'Mg', 'magnesio': 'Mg',
+      'got': 'GOT', 'ast': 'GOT',
+      'gpt': 'GPT', 'alt': 'GPT',
+      'ldh': 'LDH',
+      'bi': 'Bi', 'bilirrubina': 'Bi',
+      'probnp': 'proBNP', 'pro bnp': 'proBNP', 'pro-bnp':'proBNP',
+      'pcr': 'PCR', 'crp': 'PCR',
+      'pct': 'PCT',
+
+      // Troponina
+      'troponina': 'Troponina', 'trop': 'Troponina', 'troponina i':'Troponina','troponina t':'Troponina',
+
+      // Endocrino
+      'tsh': 'TSH', 'hba1c':'Hb1Ac','hb1ac':'Hb1Ac','a1c':'Hb1Ac',
+
+      // Lipidos
+      'ct': 'CT', 'colesterol total':'CT','ldl': 'LDL','hdl':'HDL','lpa':'Lpa','tg':'TG','trigliceridos':'TG',
+
+      // Hierro
+      'ist': 'IST', 'saturation transferrin':'IST','saturacion transferrina':'IST','ferritina':'Ferritina','ferritin':'Ferritina',
+
+      // Hemo
+      'hb': 'Hb', 'hemoglobina':'Hb',
+      'leucos': 'Leucos', 'leucocitos':'Leucos','leucocito':'Leucos','wbc':'Leucos',
+      'n%': 'N%', 'n%:':'N%','neutros':'N%','neutrofilos':'N%',
+      'pla': 'Plaq','plaquetas':'Plaq','plaq':'Plaq','plt':'Plaq',
+
+      // Coag
+      'inr':'INR','tp':'TP','tpa':'TTPa','ttpa':'TTPa','t-tpa':'TTPa','ttpa':'TTPa'
+    };
+
+    // Agrupación para salida (orden y cabeceras)
+    const GROUPS = {
+      'Bq': ['Glu','Cr','Filtrado','U','Na','K','Ca corregido','P','Mg','GOT','GPT','LDH','Bi','proBNP','PCR','PCT'],
+      'Troponina': ['Troponina'],
+      'TSH , Hb1Ac': ['TSH','Hb1Ac'],
+      'Lip': ['CT','LDL','HDL','Lpa','TG'],
+      'Hierro': ['IST','Ferritina'],
+      'Hemo': ['Hb','Leucos','N%','Plaq'],
+      'Coag': ['INR','TP','TTPa']
+    };
+
+    // Utilidades de limpieza y normalización
+    function anonymizeText(t){
+      // elimina emails
+      t = t.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[EMAIL]');
+      // elimina telefonos (formatos simples)
+      t = t.replace(/\b(?:(?:\+34|0034)?[ \-]?)?\d{3}[ \-]?\d{2}[ \-]?\d{2}[ \-]?\d{2}\b/g, '[TEL]');
+      // elimina DNI/NIE español (ej. 12345678A o X1234567L)
+      t = t.replace(/\b[0-9]{7,8}[A-Za-z]\b/g, '[DNI]');
+      t = t.replace(/\b[XYZxyz]\d{7}[A-Za-z]\b/g, '[DNI]');
+      // elimina posibles tarjetas/identificadores largos
+      t = t.replace(/\b\d{9,}\b/g, '[ID]');
+      return t;
+    }
+
+    function extractNumber(raw){
+      if(!raw) return null;
+      // Quitar espacios alrededor
+      raw = String(raw).trim();
+      // Reemplaza coma decimal por punto si parece decimal (ej. 8,26)
+      // Si contiene coma y punto, asumimos que punto es separador de miles y coma decimal
+      if(/\d+\.\d+,\d+/.test(raw) || /,\d{1,3}$/.test(raw)){
+        raw = raw.replace(/\./g,'');
+        raw = raw.replace(/,/g,'.');
+      } else {
+        // si solo comas y no puntos -> coma decimal
+        if(/,\d+$/.test(raw) && !/\./.test(raw)) raw = raw.replace(/,/g,'.');
+        // quitar separadores de miles comunes
+        raw = raw.replace(/(?<=\d)\s(?=\d)|(?<=\d)[.](?=\d{3}\b)|(?<=\d),(?=\d{3}\b)/g,'');
+      }
+
+      // Eliminar rangos como 124 (70-110) -> nos quedamos con el primer número 124
+      // También si viene en formato 124 - 130 o 124/130
+      const m = raw.match(/[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?/);
+      if(!m) return null;
+      let num = m[0];
+      // convertir a número para normalizar notación científica
+      let asNum = Number(num);
+      if(isNaN(asNum)) return null;
+      return asNum;
+    }
+
+    function formatLeucosPlaq(n){
+      if(n === null || n === undefined) return null;
+      // Queremos formato con separador de miles '.' sin decimales si posible
+      // Si tiene decimales, manténlos pero usa '.' como miles y ',' como decimal? El usuario pidió punto miles y punto decimal? pidió e.g. 8.260 (punto miles). Mantendremos punto como miles y punto decimal si existiera.
+      // We'll format integer part with dots.
+      const isInt = Number.isInteger(n);
+      const parts = n.toString().split('.');
+      let intPart = parts[0];
+      let decPart = parts[1] || null;
+      intPart = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      return decPart ? intPart + '.' + decPart : intPart;
+    }
+
+    // Buscador de analito en texto
+    function findAnalitos(text){
+      const found = {};
+
+      // Normalize whitespace and lowercase for matching keys
+      const normal = text.replace(/[\u00A0\t\r]/g,' ');
+      // We'll search line by line for context
+      const lines = normal.split(/\n+/);
+
+      // Build regex patterns for all synonyms (word boundaries)
+      const synonyms = Object.keys(ANALITO_MAP).sort((a,b)=>b.length-a.length); // longer first
+      const pattern = new RegExp('\\\b(' + synonyms.map(s=>escapeRegex(s)).join('|') + ')\\\b', 'i');
+
+      for(const line of lines){
+        if(!line.trim()) continue;
+        // If line contains any synonym
+        const match = line.match(pattern);
+        if(match){
+          // find all synonyms occurrences in that line
+          for(const s of synonyms){
+            const r = new RegExp('\\b' + escapeRegex(s) + '\\b','ig');
+            let m;
+            while((m = r.exec(line)) !== null){
+              const canonical = ANALITO_MAP[s.toLowerCase()];
+              // Try to extract a numeric value near the match.
+              // Look ahead/behind within the line for numbers or patterns like 'Glu: 124', 'Glu 124(70-110)', 'Glu=124', 'Glu 124 mg/dL'
+              const after = line.slice(m.index + m[0].length, m.index + m[0].length + 80);
+              const before = line.slice(Math.max(0,m.index-40), m.index + m[0].length);
+              // prefer after, else before
+              let num = extractNumber(after)?? extractNumber(before);
+              if(num === null){
+                // fallback: find first number in whole line
+                num = extractNumber(line);
+              }
+              if(num !== null){
+                // Special formatting for Leucos/Plaq
+                if(canonical === 'Leucos' || canonical === 'Plaq'){
+                  found[canonical] = formatLeucosPlaq(num);
+                } else {
+                  // Keep as-is: but remove trailing .0 if integer
+                  found[canonical] = Number.isInteger(num) ? String(num) : String(num);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      return found;
+    }
+
+    function escapeRegex(s){
+      return s.replace(/[.*+?^${}()|[\\]\\]/g,'\\$&');
+    }
+
+    function buildOutput(found){
+      const lines = [];
+      lines.push('Analitica:');
+      for(const [groupName, keys] of Object.entries(GROUPS)){
+        const parts = [];
+        for(const key of keys){
+          if(found[key] !== undefined && found[key] !== null){
+            parts.push(`${key} ${found[key]}`);
+          }
+        }
+        lines.push(`- ${groupName}: ${parts.join(', ')}`);
+      }
+      return lines.join('\n');
+    }
+
+    // DOM wiring
+    const input = document.getElementById('input');
+    const output = document.getElementById('output');
+    document.getElementById('process').addEventListener('click', ()=>{
+      let t = input.value || '';
+      if(!t.trim()){ output.textContent = 'Analitica:\n- Bq: \n- Troponina: \n- TSH , Hb1Ac: \n- Lip: \n- Hierro: \n- Hemo: \n- Coag: '; return; }
+      if(document.getElementById('anonymize').checked) t = anonymizeText(t);
+      const found = findAnalitos(t);
+      const out = buildOutput(found);
+      output.textContent = out;
+    });
+
+    document.getElementById('clear').addEventListener('click', ()=>{ input.value=''; output.textContent = 'Analitica:\n- Bq: \n- Troponina: \n- TSH , Hb1Ac: \n- Lip: \n- Hierro: \n- Hemo: \n- Coag: '; });
+
+    document.getElementById('copy').addEventListener('click', async ()=>{
+      try{
+        await navigator.clipboard.writeText(output.textContent);
+        alert('Copiado al portapapeles');
+      }catch(e){
+        alert('No se pudo copiar automáticamente. Selecciona y copia manualmente.');
+      }
+    });
+
+    document.getElementById('examples').addEventListener('click', ()=>{
+      const sample = `Glucosa: 124 mg/dL\nCreatinina 0.75 mg/dL\nFG eGFR: 90 mL/min/1.73m2\nNa 145 mmol/L\nK: 4.1\nCa corrected 9.4\nPCR 5.2 mg/L\nTroponina I 0.012 ng/mL\nTSH 2.8 mIU/L\nHbA1c 6.1%\nColesterol total 210 mg/dL\nLDL 140\nHDL 43\nTG 160\nIST: 22%\nFerritina 150\nHb 13.4 g/dL\nLeucocitos 8260 /uL\nPlaquetas 154000 /uL\nINR 1.1\nTP 12s\nTTPa 28s`;
+      input.value = sample;
+      document.getElementById('process').click();
+    });
+
+  </script>
+</body>
+</html>
